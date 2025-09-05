@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Working 10-Second VR180 Conversion with Audio & Progress</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #111;
+      color: #eee;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 20px;
+    }
+    .card {
+      background: #1e1e1e;
+      padding: 20px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+      text-align: center;
+      width: 80%;
+      max-width: 800px;
+    }
+    input[type="file"] {
+      margin: 15px 0;
+      padding: 10px;
+      background: #333;
+      color: #eee;
+      border-radius: 8px;
+      cursor: pointer;
+      width: 100%;
+    }
+    video, canvas {
+      width: 100%;
+      border-radius: 8px;
+      margin-top: 10px;
+      background: black;
+    }
+    button {
+      margin-top: 15px;
+      padding: 10px 20px;
+      background: #007bff;
+      border: none;
+      border-radius: 8px;
+      color: white;
+      font-size: 16px;
+      cursor: pointer;
+      transition: 0.3s;
+    }
+    button:hover {
+      background: #0056b3;
+    }
+    button:disabled {
+      background: #666;
+      cursor: not-allowed;
+    }
+    .progress-container {
+      margin-top: 20px;
+      width: 100%;
+      background: #333;
+      border-radius: 10px;
+      overflow: hidden;
+      height: 22px;
+      display: none;
+    }
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, #28a745, #20c997);
+      width: 0%;
+      color: white;
+      font-weight: bold;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: width 0.25s ease;
+      user-select: none;
+    }
+    .warning {
+      margin-top: 15px;
+      padding: 15px;
+      background: rgba(255, 193, 7, 0.1);
+      border-radius: 8px;
+      color: #856404;
+      border-left: 4px solid #ffc107;
+      font-size: 14px;
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🎥 Working 10-Second VR180 Conversion with Audio & Progress</h1>
+    <input type="file" id="upload" accept="video/*" />
+    <video id="video" controls muted style="display:none;"></video>
+    <canvas id="canvas" style="display:none;"></canvas>
+    <button id="startBtn" disabled>Start 10 Second Conversion</button>
+    <a id="downloadBtn" style="display:none; margin-top: 10px; color: #0af; cursor: pointer;">⬇ Download VR180 Video</a>
+
+    <div class="progress-container" id="progressContainer">
+      <div class="progress-bar" id="progressBar">0%</div>
+    </div>
+
+    <div class="warning" id="audioWarning" style="display: none;">
+      <strong>Audio Notice:</strong> Your browser doesn't support video audio capture. The converted video will have video only. For audio support, please use Chrome, Firefox, or Edge.
+    </div>
+  </div>
+
+  <script>
+    const upload = document.getElementById('upload');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('startBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const progressContainer = document.getElementById('progressContainer');
+    const progressBar = document.getElementById('progressBar');
+    const audioWarning = document.getElementById('audioWarning');
+
+    let recorder;
+    let recordedChunks = [];
+    const maxDuration = 10; // max 10 seconds demo
+    let fps = 30;
+    let animationFrameId;
+    let audioContext = null;
+
+    upload.addEventListener('change', e => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const url = URL.createObjectURL(file);
+      video.src = url;
+      video.style.display = 'block';
+
+      video.onloadedmetadata = () => {
+        canvas.width = video.videoWidth * 2;
+        canvas.height = video.videoHeight;
+        canvas.style.display = 'block';
+
+        fps = 30;
+        if (video.getVideoPlaybackQuality) {
+          try {
+            const q = video.getVideoPlaybackQuality();
+            if (q.totalVideoFrames && video.duration) {
+              fps = Math.round(q.totalVideoFrames / video.duration);
+            }
+          } catch {
+            fps = 30;
+          }
+        }
+        startBtn.disabled = false;
+      };
+    });
+
+    startBtn.addEventListener('click', () => {
+      startBtn.disabled = true;
+      downloadBtn.style.display = 'none';
+      progressBar.style.width = '0%';
+      progressBar.textContent = '0%';
+      progressContainer.style.display = 'block';
+      audioWarning.style.display = 'none';
+      recordedChunks = [];
+      startConversion();
+    });
+
+    function drawFrame() {
+      // Draw side-by-side with no effects for best quality
+      if (video.paused || video.ended) return;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(video, 0, 0, canvas.width / 2, canvas.height);
+      ctx.drawImage(video, canvas.width / 2, 0, canvas.width / 2, canvas.height);
+      animationFrameId = requestAnimationFrame(drawFrame);
+    }
+
+    function startConversion() {
+      console.log('Starting conversion...');
+      
+      video.currentTime = 0;
+      video.muted = false; // ensure audio plays for capture
+      video.play();
+
+      drawFrame();
+
+      // Get canvas stream
+      const canvasStream = canvas.captureStream(fps);
+      console.log('Canvas stream created');
+
+      // Try to get audio stream using multiple methods
+      let audioTracks = [];
+
+      // Method 1: Try video.captureStream() if available
+      if ('captureStream' in HTMLVideoElement.prototype) {
+        try {
+          const videoStream = video.captureStream();
+          audioTracks = videoStream.getAudioTracks();
+          console.log('Audio from video.captureStream():', audioTracks.length, 'tracks');
+        } catch (e) {
+          console.warn('video.captureStream() failed:', e);
+        }
+      }
+
+      // Method 2: Try Web Audio API if no audio tracks
+      if (audioTracks.length === 0) {
+        try {
+          console.log('Trying Web Audio API...');
+          audioContext = new (window.AudioContext || window.webkitAudioContext)();
+          const source = audioContext.createMediaElementSource(video);
+          const destination = audioContext.createMediaStreamDestination();
+          
+          // Connect to both destination and speakers
+          source.connect(destination);
+          source.connect(audioContext.destination);
+          
+          audioTracks = destination.stream.getAudioTracks();
+          console.log('Audio from Web Audio API:', audioTracks.length, 'tracks');
+        } catch (e) {
+          console.warn('Web Audio API failed:', e);
+        }
+      }
+
+      // Show warning if no audio
+      if (audioTracks.length === 0) {
+        console.warn('No audio tracks available');
+        audioWarning.style.display = 'block';
+      }
+
+      // Combine canvas video and audio tracks
+      const combinedStream = new MediaStream();
+      canvasStream.getVideoTracks().forEach(track => combinedStream.addTrack(track));
+      audioTracks.forEach(track => combinedStream.addTrack(track));
+
+      console.log('Combined stream tracks:', combinedStream.getTracks().length);
+
+      let options = { 
+        videoBitsPerSecond: 8000000,
+        audioBitsPerSecond: 192000
+      };
+
+      // Try different codecs
+      const codecs = [
+        'video/webm; codecs=vp9,opus',
+        'video/webm; codecs=vp8,opus',
+        'video/webm; codecs=vp9',
+        'video/webm; codecs=vp8',
+        'video/webm',
+        'video/mp4'
+      ];
+
+      for (const codec of codecs) {
+        if (MediaRecorder.isTypeSupported(codec)) {
+          options.mimeType = codec;
+          console.log('Using codec:', codec);
+          break;
+        }
+      }
+
+      if (!options.mimeType) {
+        options.mimeType = 'video/webm';
+        console.log('Fallback to basic webm');
+      }
+
+      try {
+        recorder = new MediaRecorder(combinedStream, options);
+      } catch (e) {
+        console.warn('MediaRecorder with options failed, trying without options:', e);
+        recorder = new MediaRecorder(combinedStream);
+      }
+
+      recorder.ondataavailable = e => {
+        console.log('Data available, size:', e.data.size);
+        if (e.data.size > 0) recordedChunks.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        console.log('Recording stopped, total chunks:', recordedChunks.length);
+        cancelAnimationFrame(animationFrameId);
+        
+        if (recordedChunks.length === 0) {
+          alert('Recording failed - no data captured. Please try again.');
+          startBtn.disabled = false;
+          progressContainer.style.display = 'none';
+          return;
+        }
+        
+        const blob = new Blob(recordedChunks, { type: options.mimeType });
+        console.log('Blob created, size:', blob.size);
+        
+        const url = URL.createObjectURL(blob);
+        downloadBtn.href = url;
+        downloadBtn.download = `vr180_video_demo_${Date.now()}.webm`;
+        downloadBtn.style.display = 'inline-block';
+        startBtn.disabled = false;
+        progressContainer.style.display = 'none';
+      };
+
+      recorder.onerror = (e) => {
+        console.error('MediaRecorder error:', e);
+        alert('Recording failed. Please try again.');
+        startBtn.disabled = false;
+        progressContainer.style.display = 'none';
+      };
+
+      // Start recording with data requests every 100ms
+      recorder.start(100);
+      console.log('Recording started');
+
+      const stopTime = Math.min(maxDuration, video.duration);
+
+      // Update progress bar
+      function updateProgress() {
+        const currentTime = video.currentTime;
+        const progressPercent = Math.min((currentTime / stopTime) * 100, 100);
+        progressBar.style.width = progressPercent + '%';
+        progressBar.textContent = Math.floor(progressPercent) + '%';
+
+        if (currentTime < stopTime && !video.paused && !video.ended && recorder?.state === 'recording') {
+          requestAnimationFrame(updateProgress);
+        }
+      }
+      updateProgress();
+
+      // Stop recording after maxDuration or video end
+      setTimeout(() => {
+        console.log('Timeout reached, stopping recording');
+        if (recorder && recorder.state === "recording") {
+          recorder.stop();
+        }
+        video.pause();
+      }, stopTime * 1000);
+
+      video.onended = () => {
+        console.log('Video ended, stopping recording');
+        if (recorder && recorder.state === "recording") {
+          recorder.stop();
+        }
+        video.pause();
+        startBtn.disabled = false;
+        progressContainer.style.display = 'none';
+      };
+    }
+
+    downloadBtn.addEventListener('click', () => {
+      setTimeout(() => {
+        if (downloadBtn.href) URL.revokeObjectURL(downloadBtn.href);
+      }, 100);
+    });
+
+    // Check browser support on load
+    window.addEventListener('load', () => {
+      if (!window.MediaRecorder) {
+        alert('Your browser does not support video recording. Please use Chrome, Firefox, or Edge.');
+        startBtn.disabled = true;
+      } else if (!HTMLCanvasElement.prototype.captureStream) {
+        alert('Your browser does not support canvas recording. Please use a modern browser.');
+        startBtn.disabled = true;
+      } else {
+        console.log('Browser support OK');
+      }
+    });
+  </script>
+</body>
+</html>
